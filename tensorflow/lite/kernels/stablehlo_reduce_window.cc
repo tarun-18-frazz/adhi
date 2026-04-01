@@ -135,26 +135,57 @@ struct DilateData {
   // Note the element size must be stored in `input_strides[rank-1]`.
   void ComputeOutputStridesAndSizes() {
     output_dimension_sizes[rank - 1] = input_strides[rank - 1];
-    output_strides[rank - 1] =
-        base_dilations[rank - 1] * output_dimension_sizes[rank - 1];
+    if (MultiplyAndCheckOverflow(base_dilations[rank - 1],
+                                 output_dimension_sizes[rank - 1],
+                                 &output_strides[rank - 1]) != kTfLiteOk) {
+      overflow = true;
+      return;
+    }
     for (int i = rank - 2; i >= 0; --i) {
-      output_dimension_sizes[i] = ((shape[i + 1] - 1) * output_strides[i + 1] +
-                                   output_dimension_sizes[i + 1]);
-      output_strides[i] = base_dilations[i] * output_dimension_sizes[i];
+      int64_t tmp;
+      if (MultiplyAndCheckOverflow(shape[i + 1] - 1, output_strides[i + 1],
+                                   &tmp) != kTfLiteOk ||
+          AddAndCheckOverflow(tmp, output_dimension_sizes[i + 1],
+                              &output_dimension_sizes[i]) != kTfLiteOk ||
+          MultiplyAndCheckOverflow(base_dilations[i],
+                                   output_dimension_sizes[i],
+                                   &output_strides[i]) != kTfLiteOk) {
+        overflow = true;
+        return;
+      }
     }
   }
 
   void ComputeOutputShapeAndSize(const int64_t element_size) {
     output_size = element_size;
     for (int i = 0; i < rank; ++i) {
-      output_shape[i] = (shape[i] - 1) * base_dilations[i] + 1;
-      output_size *= output_shape[i];
+      int64_t dim_minus_1 = shape[i] - 1;
+      int64_t prod;
+      if (MultiplyAndCheckOverflow(dim_minus_1, base_dilations[i], &prod) !=
+              kTfLiteOk ||
+          AddAndCheckOverflow(prod, int64_t{1}, &output_shape[i]) !=
+              kTfLiteOk) {
+        overflow = true;
+        return;
+      }
+      if (output_shape[i] > std::numeric_limits<int32_t>::max()) {
+        overflow = true;
+        return;
+      }
+      if (MultiplyAndCheckOverflow(output_size, output_shape[i],
+                                   &output_size) != kTfLiteOk) {
+        overflow = true;
+        return;
+      }
     }
   }
 
   int64_t ElementSize() const { return input_strides[rank - 1]; }
 
+  bool HasOverflow() const { return overflow; }
+
   bool skip = true;
+  bool overflow = false;
   int rank = 0;
   int64_t init_element_size = 0;
   int64_t shape[kMaxReduceWindowRank] = {};
@@ -235,11 +266,25 @@ struct PadCropData {
     assert(rank > 0);
     assert(rank < kMaxReduceWindowRank);
 
-    // Compute the output shape.
+    // Compute the output shape with overflow checks.
     output_size = element_size;
     for (int i = 0; i < rank; ++i) {
-      output_shape[i] = dims[i] + padding[2 * i] + padding[2 * i + 1];
-      output_size *= output_shape[i];
+      int64_t tmp;
+      if (AddAndCheckOverflow(dims[i], padding[2 * i], &tmp) != kTfLiteOk ||
+          AddAndCheckOverflow(tmp, padding[2 * i + 1], &output_shape[i]) !=
+              kTfLiteOk) {
+        overflow = true;
+        return;
+      }
+      if (output_shape[i] > std::numeric_limits<int32_t>::max()) {
+        overflow = true;
+        return;
+      }
+      if (MultiplyAndCheckOverflow(output_size, output_shape[i],
+                                   &output_size) != kTfLiteOk) {
+        overflow = true;
+        return;
+      }
     }
 
     skip = std::all_of(padding, padding + 2 * rank,
@@ -266,7 +311,10 @@ struct PadCropData {
     }
   }
 
+  bool HasOverflow() const { return overflow; }
+
   bool skip = true;
+  bool overflow = false;
   int rank = 0;
   int64_t element_size = 0;
   int64_t cropped_input_shape[kMaxReduceWindowRank];
@@ -433,7 +481,14 @@ struct ReduceWindowData {
   void ComputeOutputShape() {
     int64_t dilated_window_shape[kMaxReduceWindowRank];
     for (int64_t i = 0; i < rank; ++i) {
-      dilated_window_shape[i] = (window_shape[i] - 1) * window_dilations[i] + 1;
+      int64_t prod;
+      if (MultiplyAndCheckOverflow(window_shape[i] - 1, window_dilations[i],
+                                   &prod) != kTfLiteOk ||
+          AddAndCheckOverflow(prod, int64_t{1},
+                              &dilated_window_shape[i]) != kTfLiteOk) {
+        overflow = true;
+        return;
+      }
     }
     for (int64_t i = 0; i < rank; ++i) {
       if (input_shape[i] < dilated_window_shape[i]) {
@@ -442,9 +497,16 @@ struct ReduceWindowData {
         output_shape[i] =
             (input_shape[i] - dilated_window_shape[i]) / window_strides[i] + 1;
       }
+      if (output_shape[i] > std::numeric_limits<int32_t>::max()) {
+        overflow = true;
+        return;
+      }
     }
   }
 
+  bool HasOverflow() const { return overflow; }
+
+  bool overflow = false;
   int rank = 0;
   const int64_t* input_shape;
   const int64_t* window_shape;
@@ -637,11 +699,26 @@ struct StablehloData : public OpData {
 
     node_data.dilate_ctx =
         dilate::DilateData(rank, input_dims, base_dilations, element_size);
+    TF_LITE_ENSURE_MSG(
+        context, !node_data.dilate_ctx.HasOverflow(),
+        "StableHLO ReduceWindow: dilation output dimensions overflow. The "
+        "combination of input dimensions and base dilations produces "
+        "dimensions that exceed representable bounds.");
     node_data.pad_ctx = pad::PadCropData(
         rank, node_data.dilate_ctx.output_shape, padding, element_size);
+    TF_LITE_ENSURE_MSG(
+        context, !node_data.pad_ctx.HasOverflow(),
+        "StableHLO ReduceWindow: padded output dimensions overflow. The "
+        "combination of dilated dimensions and padding produces dimensions "
+        "that exceed representable bounds.");
     node_data.reduce_window_ctx = reduce_window::ReduceWindowData(
         rank, node_data.pad_ctx.output_shape, window_dimensions, window_strides,
         window_dilations);
+    TF_LITE_ENSURE_MSG(
+        context, !node_data.reduce_window_ctx.HasOverflow(),
+        "StableHLO ReduceWindow: reduce window output dimensions overflow. "
+        "The combination of window dimensions, strides, and dilations "
+        "produces dimensions that exceed representable bounds.");
 
     TfLiteTensor* const dilated_tensor = GetTemporary(NodeData::kDilateOutput);
     TfLiteTensor* const padded_tensor = GetTemporary(NodeData::kPadOutput);
