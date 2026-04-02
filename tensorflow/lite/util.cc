@@ -21,6 +21,7 @@ limitations under the License.
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -202,6 +203,41 @@ TfLiteStatus MultiplyAndCheckOverflow(size_t a, size_t b, size_t* product) {
   if (TFLITE_EXPECT_FALSE((a | b) >> overflow_upper_half_bit_position != 0)) {
     if (a != 0 && *product / a != b) return kTfLiteError;
   }
+  return kTfLiteOk;
+}
+
+TfLiteStatus MultiplyAndCheckOverflow(int64_t a, int64_t b, int64_t* product) {
+  if (a == 0 || b == 0) {
+    *product = 0;
+    return kTfLiteOk;
+  }
+  // Use compiler builtins where available for optimal overflow detection.
+#if defined(__GNUC__) || defined(__clang__)
+  if (__builtin_mul_overflow(a, b, product)) return kTfLiteError;
+#else
+  if (a > 0 && b > 0 && a > std::numeric_limits<int64_t>::max() / b)
+    return kTfLiteError;
+  if (a < 0 && b < 0 && a < std::numeric_limits<int64_t>::max() / b)
+    return kTfLiteError;
+  if (a > 0 && b < 0 && b < std::numeric_limits<int64_t>::min() / a)
+    return kTfLiteError;
+  if (a < 0 && b > 0 && a < std::numeric_limits<int64_t>::min() / b)
+    return kTfLiteError;
+  *product = a * b;
+#endif
+  return kTfLiteOk;
+}
+
+TfLiteStatus AddAndCheckOverflow(int64_t a, int64_t b, int64_t* sum) {
+#if defined(__GNUC__) || defined(__clang__)
+  if (__builtin_add_overflow(a, b, sum)) return kTfLiteError;
+#else
+  if (b > 0 && a > std::numeric_limits<int64_t>::max() - b)
+    return kTfLiteError;
+  if (b < 0 && a < std::numeric_limits<int64_t>::min() - b)
+    return kTfLiteError;
+  *sum = a + b;
+#endif
   return kTfLiteOk;
 }
 
