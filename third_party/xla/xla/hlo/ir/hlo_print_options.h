@@ -79,7 +79,7 @@ class HloPrintOptions {
         print_ids_(true),
         canonicalize_computations_(false),
         print_extra_attributes_(true),
-        syntax_sugar_async_ops_(true),
+        syntax_sugar_async_ops_(false),
         print_name_after_closing_brace_(false),
         print_full_replica_group_list_(false),
         print_parameter_number_(true),
