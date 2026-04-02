@@ -288,7 +288,8 @@ bool IsReduceLikeOpSupportedByYnn(const HloInstruction* hlo) {
     HloInstruction* init = reduce_like_op->init_values().front();
     const PrimitiveType type = init->shape().element_type();
     // TODO(ashaposhnikov): The list of supported types can be extended.
-    return type == F32 && type == reduce_like_op->shape().element_type();
+    return type == reduce_like_op->shape().element_type() &&
+           (type == F32 || type == BF16);
   };
 
   if (hlo->opcode() == HloOpcode::kReduce) {
@@ -367,7 +368,6 @@ bool IsReduceLikeOpOffloadedToYnn(const HloInstruction* hlo) {
     case HloOpcode::kBroadcast:
     case HloOpcode::kSlice:
     case HloOpcode::kConcatenate:
-    case HloOpcode::kConvert:
       return false;
     default: {
       return true;

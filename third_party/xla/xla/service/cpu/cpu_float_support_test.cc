@@ -41,7 +41,7 @@ namespace {
 
 struct SkipInstructionTestSpec {
   HloOpcode op;
-  bool call_library_for_dot;
+  bool call_library_for_instruction;
   bool upcast;
 };
 
@@ -53,7 +53,7 @@ class SkipInstructionTest
       const ::testing::TestParamInfo<SkipInstructionTestSpec>& info) {
     absl::string_view op = HloOpcodeString(info.param.op);
     absl::string_view dot_strategy =
-        info.param.call_library_for_dot ? "LibDot" : "NoLibDot";
+        info.param.call_library_for_instruction ? "LibDot" : "NoLibDot";
     return absl::StrCat(op, "_", dot_strategy);
   }
 
@@ -98,9 +98,11 @@ TEST_P(SkipInstructionTest, Bf16InF32Out) {
   module->AddEntryComputation(std::move(computation));
 
   // Create CpuFloatSupport.
-  CpuFloatSupport::DotStrategyChecker call_library_for_dot =
-      [&spec](const HloInstruction& hlo) { return spec.call_library_for_dot; };
-  CpuFloatSupport cpu_float_support(BF16, call_library_for_dot);
+  CpuFloatSupport::CallLibraryChecker call_library_for_instruction =
+      [&spec](const HloInstruction& hlo) {
+        return spec.call_library_for_instruction;
+      };
+  CpuFloatSupport cpu_float_support(BF16, call_library_for_instruction);
 
   // Run FloatNormalization and check the results.
   FloatNormalization float_normalization(&cpu_float_support);
@@ -114,15 +116,15 @@ std::vector<SkipInstructionTestSpec> GetSkipInstructionTestSpecs() {
   return std::vector<SkipInstructionTestSpec>{
       // Add op, always upcast.
       SkipInstructionTestSpec{HloOpcode::kAdd,
-                              /*call_library_for_dot=*/true,
+                              /*call_library_for_instruction=*/true,
                               /*upcast=*/true},
       // Library dot is disabled.
       SkipInstructionTestSpec{HloOpcode::kDot,
-                              /*call_library_for_dot=*/false,
+                              /*call_library_for_instruction=*/false,
                               /*upcast=*/true},
       // Library dot is enabled.
       SkipInstructionTestSpec{HloOpcode::kDot,
-                              /*call_library_for_dot=*/true,
+                              /*call_library_for_instruction=*/true,
                               /*upcast=*/false},
   };
 }

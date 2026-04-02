@@ -664,7 +664,9 @@ absl::Status CpuCompiler::RunHloPassesThroughLayoutAssn(
 
   auto call_library_for_instruction = [&](const HloInstruction& instr) {
     if (instr.opcode() != HloOpcode::kDot &&
-        instr.opcode() != HloOpcode::kConvolution) {
+        instr.opcode() != HloOpcode::kConvolution &&
+        instr.opcode() != HloOpcode::kReduce &&
+        instr.opcode() != HloOpcode::kReduceWindow) {
       return false;
     }
 
@@ -680,6 +682,10 @@ absl::Status CpuCompiler::RunHloPassesThroughLayoutAssn(
     }
     if (instr.opcode() == HloOpcode::kConvolution) {
       return library_supports_convolution(instr);
+    }
+    if (instr.opcode() == HloOpcode::kReduce ||
+        instr.opcode() == HloOpcode::kReduceWindow) {
+      return IsReduceLikeOpOffloadedToYnn(&instr);
     }
 
     return false;
@@ -758,7 +764,7 @@ absl::Status CpuCompiler::RunHloPassesThroughLayoutAssn(
   bool use_onednn_graph =
       module->config().debug_options().xla_cpu_use_onednn() &&
       IsOneDnnCompatible(is_aot_compile);
-  OneDnnFloatSupport onednn_bf16_support(BF16);
+  OneDnnFloatSupport onednn_bf16_support(BF16, call_library_for_instruction);
   if (use_onednn_custom_call || use_onednn_graph) {
     pipeline.AddPass<FloatNormalization>(&onednn_bf16_support);
   } else {
