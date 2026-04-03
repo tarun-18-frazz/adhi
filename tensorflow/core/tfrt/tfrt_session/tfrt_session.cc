@@ -517,9 +517,11 @@ class TfrtSession : public tensorflow::Session {
       options.enable_grappler_function_optimizer = true;
     }
 
-    // Enable TpuHostAllocator only for TpuRunner as it is the only
-    // implementation that supports the premapped memory optimization.
-    compile_options.use_tpu_host_allocator_for_inputs = tpu_use_tpu_runner_;
+    // Enable TpuHostAllocator for TpuRunner and IFRT (via backend_compiler_) as
+    // they are the implementations that support the premapped memory
+    // optimization.
+    compile_options.use_tpu_host_allocator_for_inputs =
+        tpu_use_tpu_runner_ || (backend_compiler_ != nullptr);
     options.compile_options.backend_compiler = backend_compiler_;
 
     options.model_metadata = options_.config.experimental().session_metadata();
